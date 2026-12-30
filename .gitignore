@@ -2,6 +2,7 @@ build/
 *.o
 *.elf
 *.iso
+!/miguel-os.iso
 *.ppm
 *.png
 *.log
