@@ -13,6 +13,7 @@
 #include "string.h"
 #include "serial.h"
 #include "io.h"
+#include "net.h"
 
 static const mde_theme_t g_themes[] = {
     { "Midnight Ocean", 0xFF0A1628, 0xFF0E2A47, 0xFF0284C7, 0xFF38BDF8 },
@@ -29,13 +30,14 @@ typedef struct {
 } desktop_entry_t;
 
 static const desktop_entry_t g_apps[APP_COUNT] = {
-    { APP_TERMINAL, ICON_TERMINAL, "Terminal",   "Command shell & tools" },
-    { APP_FILES,    ICON_FILES,    "Files",      "Browse RamFS files" },
+    { APP_TERMINAL, ICON_TERMINAL, "Terminal",   "Unix shell & net tools" },
+    { APP_BROWSER,  ICON_BROWSER,  "Browser",    "Live HTTP web browser" },
+    { APP_FILES,    ICON_FILES,    "Files",      "Browse Unix FHS files" },
     { APP_NOTES,    ICON_NOTES,    "Notes",      "Multi-line text editor" },
     { APP_CALC,     ICON_CALC,     "Calculator", "Fixed-point arithmetic" },
     { APP_SYSMON,   ICON_SYSMON,   "System",     "CPU, RAM & live tasks" },
     { APP_PAINT,    ICON_PAINT,    "Paint",      "Truecolor drawing pad" },
-    { APP_SETTINGS, ICON_SETTINGS, "Settings",   "Themes & hardware info" }
+    { APP_SETTINGS, ICON_SETTINGS, "Settings",   "Themes, net & hardware" }
 };
 
 static int           g_theme_idx = 0;
@@ -280,6 +282,7 @@ void wm_open_app(app_type_t app) {
         case APP_SYSMON:   app_sysmon_open(130 + cascade, 60 + cascade, MIN(544, fw - 150), MIN(288, fh - 120)); break;
         case APP_PAINT:    app_paint_open(160 + cascade, 50 + cascade, MIN(540, fw - 180), MIN(410, fh - 110)); break;
         case APP_SETTINGS: app_settings_open(170 + cascade, 60 + cascade, MIN(520, fw - 190), MIN(380, fh - 110), 0); break;
+        case APP_BROWSER:  app_browser_open(140 + cascade, 34 + cascade, MIN(680, fw - 160), MIN(500, fh - 96)); break;
         default: break;
     }
 }
@@ -287,7 +290,7 @@ void wm_open_app(app_type_t app) {
 static int icon_stride_y(void) {
     int avail = (int)fb_height() - TASKBAR_H - 24;
     int s = avail / APP_COUNT;
-    return CLAMP(s, 66, 86);
+    return CLAMP(s, 62, 86);
 }
 
 static rect_t icon_rect(int idx) {
@@ -302,10 +305,10 @@ static rect_t start_btn_rect(void) {
 }
 
 static rect_t start_menu_rect(void) {
-    int h = 420;
+    int h = 432;
     int y = (int)fb_height() - TASKBAR_H - h - 8;
     if (y < 6) y = 6;
-    rect_t r = { 8, y, 272, MIN(h, (int)fb_height() - TASKBAR_H - 14) };
+    rect_t r = { 8, y, 276, MIN(h, (int)fb_height() - TASKBAR_H - 14) };
     return r;
 }
 
@@ -429,7 +432,7 @@ static void draw_taskbar(void) {
         if (g_windows[i].visible) open_count++;
     }
     int px = sb.x + sb.w + 12;
-    int tray_w = 248;
+    int tray_w = 304;
     int avail = fw - px - tray_w - 8;
     int pill_w = (open_count > 0) ? MIN(160, avail / open_count - 6) : 120;
     if (pill_w < 54) pill_w = 54;
@@ -454,15 +457,25 @@ static void draw_taskbar(void) {
         px += pill_w + 6;
     }
 
-    /* System tray: mini CPU sparkline, RAM %, RTC clock */
+    /* System tray: NET pill, mini CPU sparkline, RAM %, RTC clock */
     int tx = fw - tray_w;
     gfx_fill_rect(tx, ty + 9, 1, TASKBAR_H - 18, 0xFF334155);
+
+    /* Network status pill (click opens Browser) */
+    const net_state_t *ns = net_get_state();
+    int nx = tx + 8;
+    int ny = ty + 10;
+    gfx_fill_rounded_rect(nx, ny, 48, 24, 4,
+                          pt_in_box(g_mx, g_my, nx, ny, 48, 24) ? 0xFF334155 : 0xFF0F172A);
+    gfx_draw_rounded_rect(nx, ny, 48, 24, 4, ns->dhcp_ok ? 0xFF10B981 : 0xFF475569);
+    gfx_fill_circle(nx + 9, ny + 12, 3, ns->dhcp_ok ? 0xFF34D399 : 0xFFF59E0B);
+    gfx_draw_text(nx + 17, ny + 4, ns->dhcp_ok ? "NET" : "OFF", ns->dhcp_ok ? 0xFF6EE7B7 : 0xFFFCD34D);
 
     /* Mini CPU sparkline */
     uint8_t cpu_h[TELEMETRY_HIST];
     size_t hcnt = 0;
     telemetry_get_history(cpu_h, NULL, &hcnt);
-    int gx = tx + 10;
+    int gx = tx + 64;
     int gy = ty + 10;
     gfx_fill_rounded_rect(gx, gy, 54, 24, 4, 0xFF0F172A);
     gfx_draw_rounded_rect(gx, gy, 54, 24, 4, 0xFF334155);
@@ -483,8 +496,8 @@ static void draw_taskbar(void) {
     uint64_t tot_mb  = pm.total_bytes / (1024ULL * 1024ULL);
     char ram_str[24];
     snprintf(ram_str, sizeof(ram_str), "%llu/%lluM", (unsigned long long)used_mb, (unsigned long long)tot_mb);
-    gfx_draw_text(tx + 72, ty + 6, "RAM", 0xFF94A3B8);
-    gfx_draw_text(tx + 72, ty + 22, ram_str, 0xFFE2E8F0);
+    gfx_draw_text(tx + 126, ty + 6, "RAM", 0xFF94A3B8);
+    gfx_draw_text(tx + 126, ty + 22, ram_str, 0xFFE2E8F0);
 
     /* RTC Clock */
     rtc_time_t now;
@@ -504,22 +517,22 @@ static void draw_start_menu(void) {
     gfx_draw_rounded_rect(m.x, m.y, m.w, m.h, 10, g_palette.accent);
 
     /* Header */
-    gfx_draw_miguel_logo(m.x + 14, m.y + 14, 34);
-    gfx_draw_text(m.x + 58, m.y + 14, "Miguel OS 1.0", 0xFFFFFFFF);
-    gfx_draw_text(m.x + 58, m.y + 32, "x86_64 Open-Source OS", 0xFF7DD3FC);
-    gfx_fill_rect(m.x + 12, m.y + 56, m.w - 24, 1, 0xFF334155);
+    gfx_draw_miguel_logo(m.x + 14, m.y + 12, 34);
+    gfx_draw_text(m.x + 58, m.y + 12, "Miguel OS 1.0", 0xFFFFFFFF);
+    gfx_draw_text(m.x + 58, m.y + 30, "Unix-compat + Live Net", 0xFF7DD3FC);
+    gfx_fill_rect(m.x + 12, m.y + 54, m.w - 24, 1, 0xFF334155);
 
     /* App list */
-    int iy = m.y + 64;
+    int iy = m.y + 62;
     for (int i = 0; i < APP_COUNT; i++) {
-        rect_t row = { m.x + 10, iy, m.w - 20, 38 };
+        rect_t row = { m.x + 10, iy, m.w - 20, 34 };
         if (pt_in_rect(g_mx, g_my, row)) {
             gfx_fill_rounded_rect(row.x, row.y, row.w, row.h, 6, 0xFF1E293B);
         }
-        gfx_draw_app_icon(g_apps[i].icon_id, row.x + 8, row.y + 6, 26);
-        gfx_draw_text(row.x + 42, row.y + 4, g_apps[i].label, 0xFFFFFFFF);
-        gfx_draw_text(row.x + 42, row.y + 20, g_apps[i].desc, 0xFF94A3B8);
-        iy += 40;
+        gfx_draw_app_icon(g_apps[i].icon_id, row.x + 8, row.y + 5, 24);
+        gfx_draw_text(row.x + 40, row.y + 2, g_apps[i].label, 0xFFFFFFFF);
+        gfx_draw_text(row.x + 40, row.y + 17, g_apps[i].desc, 0xFF94A3B8);
+        iy += 36;
     }
 
     int div_y = m.y + m.h - 74;
@@ -603,16 +616,16 @@ static void handle_mouse(const mouse_event_t *ev) {
         if (g_start_menu_open) {
             rect_t m = start_menu_rect();
             if (pt_in_rect(g_mx, g_my, m)) {
-                int iy = m.y + 64;
+                int iy = m.y + 62;
                 for (int i = 0; i < APP_COUNT; i++) {
-                    rect_t row = { m.x + 10, iy, m.w - 20, 38 };
+                    rect_t row = { m.x + 10, iy, m.w - 20, 34 };
                     if (pt_in_rect(g_mx, g_my, row)) {
                         g_start_menu_open = false;
                         wm_open_app(g_apps[i].app);
                         g_prev_btn = btns;
                         return;
                     }
-                    iy += 40;
+                    iy += 36;
                 }
                 int div_y = m.y + m.h - 74;
                 rect_t about_r = { m.x + 10, div_y + 6, m.w - 20, 26 };
@@ -647,13 +660,20 @@ static void handle_mouse(const mouse_event_t *ev) {
                 g_prev_btn = btns;
                 return;
             }
+            /* NET tray pill click opens Browser */
+            int tray_w = 304;
+            int tx = fw - tray_w;
+            if (pt_in_box(g_mx, g_my, tx + 8, ty + 10, 48, 24)) {
+                wm_open_app(APP_BROWSER);
+                g_prev_btn = btns;
+                return;
+            }
             /* Check open window pills */
             int open_count = 0;
             for (int i = 0; i < MAX_WINDOWS; i++) {
                 if (g_windows[i].visible) open_count++;
             }
             int px = start_btn_rect().x + start_btn_rect().w + 12;
-            int tray_w = 248;
             int avail = fw - px - tray_w - 8;
             int pill_w = (open_count > 0) ? MIN(160, avail / open_count - 6) : 120;
             if (pill_w < 54) pill_w = 54;
@@ -868,6 +888,7 @@ void desktop_run(void) {
             g_dirty = true; /* Refresh RTC clock, cursor blink, and live system monitor */
         }
 
+        net_poll();
         task_yield();
 
         if (g_dirty) {

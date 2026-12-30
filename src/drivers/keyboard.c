@@ -82,7 +82,7 @@ static void keyboard_irq_handler(interrupt_frame_t *frame) {
         g_ext = true;
         return;
     }
-    if (sc == 0xFA || sc == 0xFE || sc == 0xAA || sc == 0xE1) {
+    if (sc == 0xFA || sc == 0xFE || sc == 0xE1) {
         return;
     }
 

@@ -511,6 +511,20 @@ void gfx_draw_app_icon(int icon_id, int x, int y, int size) {
             gfx_draw_circle(x + size / 2, y + size / 2 + 1, MAX(3, size / 3), 0xFFFCA5A5);
             gfx_fill_rect(x + size / 2 - 1, y + 3, 2, size / 2, 0xFFFFFFFF);
             break;
+        case ICON_BROWSER: {
+            gfx_fill_rounded_rect(x, y, size, size, r, 0xFF0C4A6E);
+            gfx_draw_rounded_rect(x, y, size, size, r, 0xFF38BDF8);
+            int cx = x + size / 2;
+            int cy = y + size / 2;
+            int gr = MAX(4, size * 3 / 8);
+            gfx_fill_circle(cx, cy, gr, 0xFF0284C7);
+            gfx_draw_circle(cx, cy, gr, 0xFFBAE6FD);
+            gfx_draw_line(cx - gr, cy, cx + gr, cy, 0xFFE0F2FE);
+            gfx_draw_line(cx, cy - gr, cx, cy + gr, 0xFFE0F2FE);
+            gfx_draw_line(cx - gr * 3 / 4, cy - gr / 2, cx + gr * 3 / 4, cy - gr / 2, 0xFF7DD3FC);
+            gfx_draw_line(cx - gr * 3 / 4, cy + gr / 2, cx + gr * 3 / 4, cy + gr / 2, 0xFF7DD3FC);
+            break;
+        }
         case ICON_INFO:
         default:
             gfx_fill_rounded_rect(x, y, size, size, r, 0xFF0284C7);

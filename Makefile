@@ -18,6 +18,7 @@ C_SRCS   := $(wildcard src/arch/x86_64/*.c) \
             $(wildcard src/lib/*.c) \
             $(wildcard src/mm/*.c) \
             $(wildcard src/drivers/*.c) \
+            $(wildcard src/net/*.c) \
             $(wildcard src/fs/*.c) \
             $(wildcard src/kernel/*.c) \
             $(wildcard src/gfx/*.c) \
@@ -60,11 +61,11 @@ $(ISO): $(KERNEL) iso/boot/grub/grub.cfg
 	@echo "[OK] Bootable hybrid BIOS+UEFI ISO built: $@"
 
 run: $(ISO)
-	qemu-system-x86_64 -cdrom $(ISO) -m 256M -vga std -serial stdio -no-reboot
+	qemu-system-x86_64 -cdrom $(ISO) -m 256M -vga std -netdev user,id=net0 -device e1000,netdev=net0 -serial stdio -no-reboot
 
 run-uefi: $(ISO)
 	@test -n "$(OVMF_FW)" || (echo "OVMF firmware not found; install ovmf package." && exit 1)
-	qemu-system-x86_64 -bios $(OVMF_FW) -cdrom $(ISO) -m 256M -vga std -serial stdio -no-reboot
+	qemu-system-x86_64 -bios $(OVMF_FW) -cdrom $(ISO) -m 256M -vga std -netdev user,id=net0 -device e1000,netdev=net0 -serial stdio -no-reboot
 
 test: $(ISO)
 	python3 scripts/test_boot.py

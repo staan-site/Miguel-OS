@@ -15,6 +15,8 @@
 #include "keyboard.h"
 #include "mouse.h"
 #include "vfs.h"
+#include "unix.h"
+#include "net.h"
 #include "task.h"
 #include "syscall.h"
 #include "gfx.h"
@@ -149,27 +151,32 @@ void kernel_main(uint64_t magic, uint64_t mbi_addr) {
     }
 
     gfx_init();
-    draw_boot_splash(25, "Initializing Virtual File System...");
+    draw_boot_splash(20, "Initializing Unix FHS & POSIX Layer...");
     vfs_init();
+    unix_init();
 
-    draw_boot_splash(50, "Initializing PS/2 Keyboard & Mouse...");
+    draw_boot_splash(40, "Initializing PS/2 Keyboard & Mouse...");
     ps2_init();
     ps2_mouse_init((int32_t)fb_width(), (int32_t)fb_height());
 
-    draw_boot_splash(75, "Starting Kernel Scheduler & Syscalls...");
+    draw_boot_splash(60, "Starting Kernel Scheduler & Syscalls...");
     task_init();
     syscall_init();
 
-    draw_boot_splash(95, "Launching Miguel Desktop Environment...");
+    draw_boot_splash(78, "Probing Ethernet NIC (e1000 / RTL8139)...");
     sti();
+    if (net_init()) {
+        draw_boot_splash(88, "Configuring Network (DHCP)...");
+        net_dhcp_acquire();
+    }
+
+    draw_boot_splash(96, "Launching Miguel Desktop Environment...");
 
     rtc_time_t now;
     rtc_read(&now);
     klog("[RTC] System time: %04u-%02u-%02u %02u:%02u:%02u",
          now.year, now.month, now.day, now.hour, now.minute, now.second);
 
-    /* Brief splash frame so users see the boot screen cleanly */
-    pit_sleep_ms(250);
     desktop_run();
 
     for (;;) {

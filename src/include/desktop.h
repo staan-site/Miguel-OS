@@ -17,6 +17,7 @@ typedef enum {
     APP_SYSMON,
     APP_PAINT,
     APP_SETTINGS,
+    APP_BROWSER,
     APP_COUNT
 } app_type_t;
 
@@ -93,5 +94,7 @@ window_t *app_calc_open(int x, int y, int w, int h);
 window_t *app_sysmon_open(int x, int y, int w, int h);
 window_t *app_paint_open(int x, int y, int w, int h);
 window_t *app_settings_open(int x, int y, int w, int h, int initial_tab);
+window_t *app_browser_open(int x, int y, int w, int h);
+void      app_browser_open_url(const char *url);
 
 #endif /* MIGUEL_DESKTOP_H */

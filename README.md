@@ -1,6 +1,6 @@
 # Miguel OS 1.0
 
-An open-source, 64-bit (`x86_64`) computer operating system coded in freestanding C11 with its own custom kernel (**MiguelKernel**), a true-color double-buffered graphical desktop environment (**Miguel Desktop Environment / MDE**), 7 built-in GUI applications, and a hybrid Legacy BIOS + UEFI bootable ISO.
+An open-source, Unix-compatible 64-bit (`x86_64`) computer operating system coded in freestanding C11 with its own custom kernel (**MiguelKernel**), real hardware TCP/IP internet networking (**e1000 / RTL8139**), a live **HTTP/1.1 Web Browser**, a double-buffered graphical desktop environment (**Miguel Desktop Environment / MDE**), and a hybrid Legacy BIOS + UEFI bootable ISO.
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
 
@@ -8,14 +8,22 @@ Licensed under the [Apache License, Version 2.0](LICENSE).
 
 ## Highlights
 
-- **Custom x86_64 Kernel (`MiguelKernel 1.0.0`)** — boots via GRUB2 Multiboot2 into 64-bit Long Mode with 4 GiB identity paging and dynamic high-MMIO mapping for UEFI GOP framebuffers.
-- **Core OS Architecture** — 64-bit GDT/TSS, 256-entry IDT, exception panic screen, 8259A PIC (with spurious IRQ handling), 100 Hz PIT timer, CMOS RTC, CPUID detection, PCI bus 0 enumeration, COM1 serial logging, and ACPI/PS2 power control.
-- **Memory Management** — 4 KiB physical frame bitmap allocator (`PMM`), 2 MiB MMIO mapper (`VMM`), and a doubly-linked coalescing kernel heap (`kmalloc`/`kcalloc`/`krealloc`/`kfree`).
-- **Cooperative Multitasking & Syscalls** — real stack-switched kernel threads (`kernel/idle`, `mde/compositor`, `sys/telemetry`, `sys/vfsd`) plus `int 0x80` syscall dispatch.
-- **In-Memory Virtual File System (RamFS)** — full path normalization (`/`, `.`, `..`), directories, dynamic files, and pre-populated system documentation.
-- **Miguel Desktop Environment (MDE)** — cached true-color wallpaper themes (`Midnight Ocean`, `Aurora Emerald`, `Crimson Sunset`, `Graphite Pro`), Dark/Light chrome, clipped window manager with drop shadows and drag/minimize/maximize/close, taskbar with live RAM & CPU sparkline & RTC clock, Start Menu, desktop icons, and keyboard shortcuts.
-- **7 Built-in GUI Apps** — **Terminal** (`msh`, 20+ commands), **Files**, **Notes**, **Calculator** (fixed-point, zero SSE/FPU), **System Monitor**, **Paint Canvas**, and **Settings**.
-- **Hybrid Bootable ISO (`build/miguel-os.iso`)** — boots under both Legacy BIOS and UEFI (OVMF / real PCs / VirtualBox / VMware / QEMU).
+- **Custom x86_64 Kernel (`MiguelKernel 1.0.0`)** — boots via GRUB2 Multiboot2 into 64-bit Long Mode with 4 GiB identity paging and multi-slot high-MMIO mapping (`vmm_map_mmio_2m`) for UEFI GOP framebuffers and PCIe 64-bit BARs.
+- **Real Internet Networking (uses your actual internet)** —
+  - Hardware NIC drivers: **Intel PRO/1000 (`e1000` family)** and **Realtek RTL8139** (`src/drivers/e1000.c`, `src/drivers/rtl8139.c`).
+  - Complete TCP/IP stack written from scratch in C: **Ethernet II**, **ARP**, **IPv4**, **ICMP (`ping`)**, **UDP**, **DHCP client** (auto-configures IP/netmask/gateway/DNS and `/etc/resolv.conf` at boot), **DNS A-record resolver** (`/etc/hosts` + cache + compression pointers), **TCP** (RFC 793, 64 KiB RX ring, retransmissions, combined `PSH+FIN` handling), and **HTTP/1.1 client** (redirects + chunked decoding).
+  - GUI **Miguel Browser** with `miguel://home`, live HTML rendering, clickable links, bookmarks, address bar, scrolling, and history.
+  - CLI networking tools: `ifconfig`/`ip`, `dhcp`, `arp`, `ping`, `nslookup`, `curl [-I] [-o file]`, `wget`, `netstat`.
+  - *Note*: Plain HTTP/1.1 is supported; TLS/HTTPS is planned for a future release.
+- **Unix / POSIX Compatibility Layer** —
+  - Full Unix FHS directory tree (`/bin`, `/sbin`, `/etc`, `/dev`, `/proc`, `/tmp`, `/usr/bin`, `/var/log`, `/home/miguel`, `/root`).
+  - Dynamic virtual devices & procfs: `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/tty`, `/proc/version`, `/proc/cpuinfo`, `/proc/meminfo`, `/proc/uptime`, `/proc/net`.
+  - Unified 32-slot POSIX FD table (files, console, pipes, TCP/UDP sockets), environment variables, real RTC Unix epoch time, ELF64 binary header inspector + `#!/bin/sh` shebang script runner.
+  - POSIX-numbered `int 0x80` syscalls (`read`, `write`, `open`, `close`, `stat`, `lseek`, `pipe`, `dup2`, `getpid`, `socket`, `connect`, `send`, `recv`, `uname`, `getcwd`, `chdir`, `mkdir`, `unlink`, `chmod`, `getuid`, `getgid`, `time`).
+  - Upgraded Unix shell (`msh`): pipelines (`|`), redirection (`>`, `>>`, `<`), chaining (`;`, `&&`), quotes, `$VAR`/`~` expansion, `posix-test`, and standard utilities (`ls -la`, `cat`, `head`, `tail`, `grep`, `wc`, `cp`, `mv`, `rm`, `chmod`, `stat`, `find`, `env`, `export`, `unset`, `id`, `whoami`, `hostname`, `which`, `file`, `df`, `sh`).
+- **Miguel Desktop Environment (MDE)** — 4 live cached wallpaper themes, Dark/Light chrome, clipped window manager with drop shadows and drag/minimize/maximize/close, taskbar with clickable `NET`/`OFF` status pill, CPU sparkline, RAM readout, RTC clock, Start Menu, and 8 built-in GUI apps.
+- **8 Built-in GUI Apps** — **Terminal** (`msh`), **Browser**, **Files**, **Notes**, **Calculator**, **System Monitor**, **Paint Canvas**, and **Settings**.
+- **Hybrid Bootable ISO (`miguel-os.iso`)** — boots under Legacy BIOS and UEFI (OVMF / VirtualBox / VMware / real PCs).
 
 ---
 
@@ -29,21 +37,20 @@ GRUB2 Multiboot2 (BIOS El Torito / UEFI)
             │
             ▼
   MiguelKernel (src/kernel/main.c)
-    ├── GDT / TSS / IDT / Exceptions / int 0x80 Syscalls
-    ├── PMM (4 KiB bitmap) / VMM (>4 GiB MMIO) / Coalescing Heap
-    ├── Drivers: Serial, PIC, PIT (100 Hz), RTC, PCI, PS/2 Kbd & Mouse, FB
-    ├── RamFS VFS + Cooperative Kernel Tasks (switch.asm)
+    ├── GDT / TSS / IDT / Exceptions / POSIX int 0x80 Syscalls
+    ├── PMM (4 KiB bitmap) / VMM (multi-slot MMIO) / Coalescing Heap
+    ├── Unix FHS RamFS + /dev + /proc + FDs + Pipes + Sockets + ELF64
+    ├── Drivers: Serial, PIC, PIT (100 Hz), RTC, PCI, PS/2, FB, e1000, RTL8139
+    ├── TCP/IP Stack: Eth -> ARP -> IPv4 -> ICMP / UDP / DHCP / DNS / TCP / HTTP/1.1
     └── Miguel Desktop Environment (MDE)
-          ├── Clipped 2D Graphics Engine + 8x16 Font
-          ├── Window Manager, Taskbar, Themes, Start Menu
-          └── Apps: Terminal | Files | Notes | Calc | SysMon | Paint | Settings
+          └── Terminal | Browser | Files | Notes | Calc | SysMon | Paint | Settings
 ```
 
 ---
 
-## Quick Start (Build & Run on Ubuntu / Debian)
+## Quick Start (Build & Run with Real Internet)
 
-### 1. Install dependencies
+### 1. Install dependencies (Ubuntu / Debian)
 ```bash
 sudo apt-get update
 sudo apt-get install -y build-essential nasm grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools qemu-system-x86 ovmf python3
@@ -51,27 +58,27 @@ sudo apt-get install -y build-essential nasm grub-pc-bin grub-efi-amd64-bin grub
 
 ### 2. Build the bootable ISO
 ```bash
-make
+make clean && make iso
 ```
-This compiles `build/miguel-kernel.elf`, verifies its Multiboot2 header via `grub-file`, and packages the hybrid BIOS + UEFI bootable image at `build/miguel-os.iso`.
 
-### 3. Run in QEMU
+### 3. Boot in QEMU (bridged directly to your host internet!)
 ```bash
-make run        # Boot via Legacy BIOS
-make run-uefi   # Boot via UEFI (OVMF)
+make run        # Legacy BIOS + e1000 user-mode internet
+make run-uefi   # UEFI (OVMF) + e1000 user-mode internet
 ```
 
-### 4. Run automated boot & verification tests
+### 4. Run automated BIOS + UEFI + Live Internet + Unix tests
 ```bash
 make test
 ```
 
-### Using `build/miguel-os.iso` on Real Hardware or VMs
-- **VirtualBox / VMware**: Attach `build/miguel-os.iso` as an optical CD/DVD image and enable `PS/2 Mouse` + `64-bit Other` guest OS with >= 256 MiB RAM.
-- **USB Flash Drive**: Write the hybrid ISO directly (replace `/dev/sdX` carefully):
+### Using `miguel-os.iso` in VirtualBox / VMware / Real Hardware
+- **VirtualBox / VMware**: Attach [miguel-os.iso](miguel-os.iso), configure `64-bit Other`, >= 256 MiB RAM, `PS/2 Mouse`, and **Intel PRO/1000 MT Desktop (`82540EM`)** in NAT or Bridged mode for real internet access.
+- **USB Flash Drive**:
   ```bash
-  sudo dd if=build/miguel-os.iso of=/dev/sdX bs=4M status=progress conv=fsync
+  sudo dd if=miguel-os.iso of=/dev/sdX bs=4M status=progress conv=fsync
   ```
+  *(Real hardware using a supported Intel `e1000` or Realtek `RTL8139` Ethernet NIC gets DHCP internet automatically.)*
 
 ---
 
@@ -82,32 +89,15 @@ make test
 | `Ctrl+Alt+T` | Open / focus Terminal |
 | `Alt+Tab` | Cycle open windows |
 | `Alt+F4` | Close focused window |
-| `Ctrl+S` (Notes) | Save file to RamFS |
+| `Ctrl+L` (Browser) | Focus URL bar |
+| `Ctrl+S` (Notes) | Save file to VFS |
 | `Ctrl+L` (Terminal) | Clear screen |
-| `Up` / `Down` (Terminal) | Navigate command history |
-
----
-
-## Repository Structure
-
-```
-src/arch/x86_64/   Bootstrap, GDT/TSS, IDT/ISR, context switch, CPUID, power
-src/drivers/       COM1 serial, PIC, PIT, RTC, PCI, PS/2 kbd/mouse, framebuffer
-src/mm/            Physical bitmap PMM, high-MMIO VMM, coalescing heap
-src/fs/            Tree-based RamFS virtual filesystem
-src/kernel/        kernel_main, cooperative task scheduler, int 0x80 syscalls
-src/gfx/           Clipped 2D graphics primitives, vector icons, 8x16 font
-src/desktop/       MDE compositor, window manager, and 7 built-in GUI apps
-src/lib/           Freestanding string, memory, and snprintf runtime
-src/include/       Kernel and subsystem headers
-iso/boot/grub/     GRUB2 Multiboot2 menu configuration
-scripts/           Automated QEMU BIOS/UEFI boot test harness
-```
+| `Up` / `Down` | Command history (Terminal) / scroll (Browser) |
 
 ---
 
 ## Contributing & License
 
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 Miguel OS is open-source software licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE) for details.

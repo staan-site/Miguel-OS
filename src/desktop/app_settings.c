@@ -7,6 +7,7 @@
 #include "fb.h"
 #include "pci.h"
 #include "vfs.h"
+#include "net.h"
 #include "string.h"
 
 extern const char *kernel_get_bootloader(void);
@@ -94,9 +95,24 @@ static void settings_draw(window_t *win, int cx, int cy, int cw, int ch) {
                  fbi->width, fbi->height, (unsigned)fbi->bpp, fbi->pitch, fbi->fast_xrgb ? "yes" : "no");
         gfx_draw_text_clipped(cx + 16, py, cw - 32, line, pal->text); py += 18;
         snprintf(line, sizeof(line), "Bootload : %s", kernel_get_bootloader());
-        gfx_draw_text_clipped(cx + 16, py, cw - 32, line, pal->text); py += 24;
+        gfx_draw_text_clipped(cx + 16, py, cw - 32, line, pal->text); py += 20;
 
-        gfx_draw_text(cx + 16, py, "PCI Bus 0 Devices", pal->accent); py += 20;
+        const net_state_t *ns = net_get_state();
+        char sip[20], sgw[20], sdns[20];
+        net_ip_to_str(ns->ip, sip, sizeof(sip));
+        net_ip_to_str(ns->gateway, sgw, sizeof(sgw));
+        net_ip_to_str(ns->dns, sdns, sizeof(sdns));
+        gfx_draw_text(cx + 16, py, "Network Interface", pal->accent); py += 18;
+        snprintf(line, sizeof(line), "%s | %s | IP %s | GW %s | DNS %s",
+                 ns->ready ? ns->nic_name : "none",
+                 ns->dhcp_ok ? "ONLINE" : "OFFLINE", sip, sgw, sdns);
+        gfx_draw_text_clipped(cx + 16, py, cw - 32, line, pal->text_dim); py += 16;
+        snprintf(line, sizeof(line), "MAC %02x:%02x:%02x:%02x:%02x:%02x | RX %llu pkt | TX %llu pkt",
+                 ns->mac[0], ns->mac[1], ns->mac[2], ns->mac[3], ns->mac[4], ns->mac[5],
+                 (unsigned long long)ns->rx_packets, (unsigned long long)ns->tx_packets);
+        gfx_draw_text_clipped(cx + 16, py, cw - 32, line, pal->text_dim); py += 20;
+
+        gfx_draw_text(cx + 16, py, "PCI Bus 0 Devices", pal->accent); py += 18;
         size_t cnt = pci_get_device_count();
         for (size_t i = 0; i < cnt && py + 16 < cy + ch - 8; i++) {
             const pci_device_t *d = pci_get_device(i);

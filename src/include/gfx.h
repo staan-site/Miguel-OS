@@ -23,7 +23,8 @@ enum {
     ICON_FILE,
     ICON_REBOOT,
     ICON_POWER,
-    ICON_INFO
+    ICON_INFO,
+    ICON_BROWSER
 };
 
 void     gfx_init(void);
