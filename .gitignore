@@ -1,0 +1,11 @@
+build/
+*.o
+*.elf
+*.iso
+*.ppm
+*.png
+*.log
+*.sock
+.vscode/
+*.swp
+*~

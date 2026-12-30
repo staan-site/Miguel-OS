@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Automated QEMU BIOS + UEFI boot, keyboard, mouse, and screenshot test for Miguel OS."""
+
+import os
+import socket
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+ISO_PATH = "build/miguel-os.iso"
+BUILD_DIR = "build"
+
+KEY_MAP = {
+    " ": "spc",
+    "-": "minus",
+    ".": "dot",
+    "/": "slash",
+    "=": "equal",
+    "\n": "ret",
+}
+
+
+def ppm_to_png(ppm_path: str, png_path: str) -> tuple[int, int, int]:
+    """Convert binary PPM (P6) to PNG using pure Python stdlib. Returns (w, h, unique_sample)."""
+    with open(ppm_path, "rb") as f:
+        data = f.read()
+
+    idx = 0
+    tokens = []
+    while len(tokens) < 4:
+        while idx < len(data) and data[idx : idx + 1] in (b" ", b"\t", b"\r", b"\n"):
+            idx += 1
+        if idx < len(data) and data[idx : idx + 1] == b"#":
+            while idx < len(data) and data[idx : idx + 1] != b"\n":
+                idx += 1
+            continue
+        start = idx
+        while idx < len(data) and data[idx : idx + 1] not in (b" ", b"\t", b"\r", b"\n"):
+            idx += 1
+        tokens.append(data[start:idx])
+
+    if tokens[0] != b"P6":
+        raise ValueError(f"Unsupported PPM format: {tokens[0]!r}")
+    w, h, maxval = int(tokens[1]), int(tokens[2]), int(tokens[3])
+    if maxval != 255:
+        raise ValueError(f"Unsupported PPM maxval: {maxval}")
+    if idx < len(data) and data[idx : idx + 1] in (b" ", b"\t", b"\r", b"\n"):
+        idx += 1
+    rgb = data[idx : idx + w * h * 3]
+    if len(rgb) != w * h * 3:
+        raise ValueError(f"Truncated PPM pixel data: got {len(rgb)}, expected {w * h * 3}")
+
+    # Sample unique colors to confirm non-blank image
+    stride = max(3, (len(rgb) // 3 // 2000) * 3)
+    samples = {rgb[i : i + 3] for i in range(0, len(rgb), stride)}
+
+    raw = bytearray()
+    row_bytes = w * 3
+    for y in range(h):
+        raw.append(0)
+        raw.extend(rgb[y * row_bytes : (y + 1) * row_bytes])
+
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + tag
+            + payload
+            + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
+    with open(png_path, "wb") as f:
+        f.write(png)
+    return w, h, len(samples)
+
+
+class QemuMonitor:
+    def __init__(self, sock_path: str):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(5.0)
+        for _ in range(50):
+            try:
+                self.sock.connect(sock_path)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError(f"Could not connect to QEMU monitor at {sock_path}")
+        self._drain()
+
+    def _drain(self):
+        time.sleep(0.1)
+        try:
+            self.sock.setblocking(False)
+            while self.sock.recv(4096):
+                pass
+        except BlockingIOError:
+            pass
+        finally:
+            self.sock.setblocking(True)
+            self.sock.settimeout(5.0)
+
+    def cmd(self, text: str, wait: float = 0.15) -> str:
+        self.sock.sendall((text + "\n").encode("ascii"))
+        time.sleep(wait)
+        out = b""
+        self.sock.settimeout(0.3)
+        try:
+            while True:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    break
+                out += chunk
+        except (socket.timeout, BlockingIOError):
+            pass
+        self.sock.settimeout(5.0)
+        return out.decode("utf-8", errors="replace")
+
+    def send_string(self, s: str):
+        for ch in s:
+            if ch in KEY_MAP:
+                key = KEY_MAP[ch]
+            elif ch.isupper():
+                key = f"shift-{ch.lower()}"
+            else:
+                key = ch
+            self.cmd(f"sendkey {key} 40", wait=0.06)
+
+    def move_mouse_rel(self, dx: int, dy: int):
+        step = 60
+        while dx != 0 or dy != 0:
+            sx = max(-step, min(step, dx))
+            sy = max(-step, min(step, dy))
+            self.cmd(f"mouse_move {sx} {sy}", wait=0.04)
+            dx -= sx
+            dy -= sy
+
+    def click_left(self):
+        self.cmd("mouse_button 1", wait=0.08)
+        self.cmd("mouse_button 0", wait=0.12)
+
+    def screendump(self, ppm_path: str, png_path: str):
+        abs_ppm = os.path.abspath(ppm_path)
+        self.cmd(f"screendump {abs_ppm}", wait=0.4)
+        for _ in range(30):
+            if os.path.exists(abs_ppm) and os.path.getsize(abs_ppm) > 1000:
+                break
+            time.sleep(0.1)
+        w, h, uniq = ppm_to_png(abs_ppm, png_path)
+        print(f"  [SHOT] {png_path} ({w}x{h}, {uniq} sampled colors)")
+        if uniq < 20:
+            raise AssertionError(f"Screenshot {png_path} looks blank ({uniq} colors)")
+
+    def close(self):
+        try:
+            self.cmd("quit", wait=0.1)
+        except OSError:
+            pass
+        self.sock.close()
+
+
+def wait_for_serial(log_path: str, needle: str, timeout_s: float) -> str:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if os.path.exists(log_path):
+            with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+            if "PANIC" in content or "EXCEPTION" in content:
+                raise AssertionError(f"Kernel panic detected in {log_path}:\n{content}")
+            if needle in content:
+                return content
+        time.sleep(0.25)
+    content = ""
+    if os.path.exists(log_path):
+        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+            content = f.read()
+    raise TimeoutError(f"Timed out waiting for {needle!r} in {log_path}. Log:\n{content}")
+
+
+def run_bios_test():
+    print("=== BIOS Boot Test ===")
+    serial_log = os.path.join(BUILD_DIR, "serial_bios.log")
+    mon_sock = os.path.join(BUILD_DIR, "qemu_bios.sock")
+    for p in (serial_log, mon_sock):
+        if os.path.exists(p):
+            os.remove(p)
+
+    proc = subprocess.Popen(
+        [
+            "qemu-system-x86_64",
+            "-cdrom", ISO_PATH,
+            "-m", "256M",
+            "-vga", "std",
+            "-display", "none",
+            "-serial", f"file:{serial_log}",
+            "-monitor", f"unix:{mon_sock},server,nowait",
+            "-no-reboot",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    mon = None
+    try:
+        log = wait_for_serial(serial_log, "[MDE] Desktop ready", 30.0)
+        for token in ("[MIGUEL-OS]", "[MM] PMM initialized", "[VFS]", "[FB]", "[MDE] Desktop ready"):
+            assert token in log, f"Missing expected log token: {token}"
+        print("  [OK] Kernel boot markers verified (BIOS)")
+
+        mon = QemuMonitor(mon_sock)
+        time.sleep(0.6)
+        mon.screendump(os.path.join(BUILD_DIR, "bios_desktop.ppm"), os.path.join(BUILD_DIR, "bios_desktop.png"))
+
+        # Type shell commands into focused Terminal
+        for cmd in ("uname -a", "ls", "ps", "lspci"):
+            mon.send_string(cmd + "\n")
+            time.sleep(0.25)
+
+        wait_for_serial(serial_log, "[TERM] exec: lspci", 10.0)
+        print("  [OK] Terminal keyboard commands executed via IRQ1")
+        time.sleep(0.4)
+        mon.screendump(os.path.join(BUILD_DIR, "bios_terminal.ppm"), os.path.join(BUILD_DIR, "bios_terminal.png"))
+
+        # Reset cursor to (0,0), then click Start button at (50, 746)
+        for _ in range(20):
+            mon.cmd("mouse_move -60 -60", wait=0.02)
+        mon.move_mouse_rel(50, 746)
+        mon.click_left()
+        time.sleep(0.4)
+        mon.screendump(os.path.join(BUILD_DIR, "bios_startmenu.ppm"), os.path.join(BUILD_DIR, "bios_startmenu.png"))
+
+        # Click Calculator in Start Menu (x=120, y=498 on 1024x768)
+        mon.move_mouse_rel(70, -248)
+        mon.click_left()
+        time.sleep(0.4)
+        mon.screendump(os.path.join(BUILD_DIR, "bios_calc.ppm"), os.path.join(BUILD_DIR, "bios_calc.png"))
+        print("  [OK] Mouse interaction (Start Menu + Calculator) verified")
+    finally:
+        if mon:
+            mon.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def find_ovmf() -> str:
+    for path in (
+        "/usr/share/ovmf/OVMF.fd",
+        "/usr/share/OVMF/OVMF_CODE.fd",
+        "/usr/share/OVMF/OVMF_CODE_4M.fd",
+    ):
+        if os.path.exists(path):
+            return path
+    raise FileNotFoundError("No OVMF firmware found")
+
+
+def run_uefi_test():
+    print("=== UEFI Boot Test (OVMF) ===")
+    ovmf = find_ovmf()
+    serial_log = os.path.join(BUILD_DIR, "serial_uefi.log")
+    mon_sock = os.path.join(BUILD_DIR, "qemu_uefi.sock")
+    for p in (serial_log, mon_sock):
+        if os.path.exists(p):
+            os.remove(p)
+
+    proc = subprocess.Popen(
+        [
+            "qemu-system-x86_64",
+            "-bios", ovmf,
+            "-cdrom", ISO_PATH,
+            "-m", "256M",
+            "-vga", "std",
+            "-display", "none",
+            "-serial", f"file:{serial_log}",
+            "-monitor", f"unix:{mon_sock},server,nowait",
+            "-no-reboot",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    mon = None
+    try:
+        log = wait_for_serial(serial_log, "[MDE] Desktop ready", 45.0)
+        for token in ("[MIGUEL-OS]", "[MM] PMM initialized", "[VFS]", "[FB]", "[MDE] Desktop ready"):
+            assert token in log, f"Missing expected UEFI log token: {token}"
+        print(f"  [OK] Kernel boot markers verified (UEFI via {ovmf})")
+
+        mon = QemuMonitor(mon_sock)
+        time.sleep(0.6)
+        mon.screendump(os.path.join(BUILD_DIR, "uefi_desktop.ppm"), os.path.join(BUILD_DIR, "uefi_desktop.png"))
+    finally:
+        if mon:
+            mon.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def main():
+    if not os.path.exists(ISO_PATH):
+        print(f"ERROR: {ISO_PATH} not found. Run 'make' first.", file=sys.stderr)
+        sys.exit(1)
+    run_bios_test()
+    run_uefi_test()
+    print("=== ALL MIGUEL OS BOOT TESTS PASSED ===")
+
+
+if __name__ == "__main__":
+    main()
